@@ -464,5 +464,8 @@ def rm_ad(text):
     text = text.replace('生财', '赚钱')
     text = text.replace('亦仁', '龙哥')
     text = re.sub(r'翻墙|梯子|科学上网|魔法上网', '🪜', text)
+    text = text.replace('破局俱乐部', '龙哥盟')
+    text = text.replace('破局', '赚钱')
+    text = text.replace('洋哥', '龙哥')
     return rec_code_block(text, blocks)
     
