@@ -24,6 +24,7 @@ def erchuang_single(args):
     ques = render_prompt(
         PMT_MAP.get(args.style, HUMANIZE_PMT),
         text=cont,
+        extra=args.extra_command,
     )
     ans = llm.ask_chatgpt_retry(ques, args.model, args)
     ans = ans.replace('[content]', '') \
