@@ -406,3 +406,9 @@ class AntiZhuqueAgent:
         ).strip()
         write_text(cache_fname, res)
         return res
+
+    # ── 循环控制 ────────────────────────────────────
+
+    def is_acceptable(self, report: DiagnosisReport) -> bool:
+        """判断诊断报告是否达标：无高风险项，且综合评分 >= 80。"""
+        return report.score >= 80 and all(r.risk_level != "高" for r in report.risks)

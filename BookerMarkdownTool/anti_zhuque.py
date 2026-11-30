@@ -51,7 +51,7 @@ class AntiZhuqueOrchestrator:
         return self.agent.rewrite(text, self.args.mode)
 
     def step_process_file(self, fname: str):
-        """处理单个文件：改写后写入 `{原名}_anti.md`。"""
+        """处理单个文件：多轮分析-改写循环，达标或达到最大轮次后写入 `{原名}_anti.md`。"""
         ext = extname(fname)
         ofname = fname[:-(len(ext) + 1)] + '_anti.' + ext
         if path.isfile(ofname):
@@ -62,9 +62,26 @@ class AntiZhuqueOrchestrator:
             logger.warn(f'{fname} 内容为空，跳过')
             return
         logger.info(f'处理 {fname}')
-        self.step_analyze(md)
-        result = self.step_rewrite(md)
-        write_text(ofname, result)
+
+        current = md
+        max_round = self.args.round
+        for i in range(max_round):
+            report = self.agent.analyze(current, self.args.mode)
+            logger.info(
+                f'  第 {i + 1}/{max_round} 轮分析：评分 {report.score}/100，{report.overall_risk}'
+            )
+            for r in report.risks:
+                if r.risk_level != "低":
+                    logger.info(f'    - {r.name}（{r.risk_level}）：{r.detail}')
+
+            if self.agent.is_acceptable(report):
+                logger.info(f'  第 {i + 1} 轮已达标，输出当前文本')
+                break
+
+            current = self.agent.rewrite(current, self.args.mode)
+            logger.info(f'  第 {i + 1} 轮改写完成，准备下一轮分析')
+
+        write_text(ofname, current)
         logger.info(f'[*] {ofname} 已写入')
 
     def _list_input_files(self):
@@ -124,6 +141,10 @@ def reg_subparser(subparsers):
     )
     p.add_argument("fname", help="md 文件名或其目录")
     p.add_argument("-t", "--threads", type=int, default=4, help="并发处理文件的线程数")
+    p.add_argument(
+        "-r", "--round", type=int, default=1,
+        help="最大改写轮次：每轮先分析，达标则停止；不达标则改写并进入下一轮",
+    )
     p.add_argument(
         "-m", "--mode",
         choices=["article", "novel", "academic"],

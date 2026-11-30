@@ -23,6 +23,7 @@ def _agent(tmp_path, fname):
         recur=False,
         excluding_re='',
         threads=1,
+        round=1,
         debug=False,
         key=None, host=None,
         user_agent='x', no_stream=True,
@@ -113,7 +114,7 @@ def test_output_fname_naming(tmp_path):
     src.write_text("内容", encoding="utf8")
     args = args = Namespace(
         fname=str(tmp_path), model='m', mode='article',
-        recur=False, excluding_re='', threads=1, debug=False,
+        recur=False, excluding_re='', threads=1, round=1, debug=False,
         key=None, host=None, user_agent='x', no_stream=True,
         read_timeout=120, conn_timeout=60, repetition_regex='', no_think=False,
     )
@@ -158,3 +159,100 @@ def test_step_process_file_writes_anti(tmp_path, monkeypatch):
     out = tmp_path / "doc_anti.md"
     assert out.exists()
     assert out.read_text(encoding="utf8") == "改写后的真人味文本。"
+
+
+def test_is_acceptable(tmp_path):
+    """is_acceptable：无高风险且评分 >= 80 才达标。"""
+    from BookerMarkdownTool.anti_zhuque_models import DiagnosisReport, RiskItem
+    agent, _ = _agent(tmp_path, "f.md")
+    ok = DiagnosisReport(score=85, risks=[RiskItem(name="x", value=0, threshold=0, risk_level="低")])
+    bad = DiagnosisReport(score=70, risks=[RiskItem(name="x", value=0, threshold=0, risk_level="中")])
+    high = DiagnosisReport(score=90, risks=[RiskItem(name="x", value=0, threshold=0, risk_level="高")])
+    assert agent.is_acceptable(ok) is True
+    assert agent.is_acceptable(bad) is False
+    assert agent.is_acceptable(high) is False
+
+
+def test_multi_round_rewrites_until_acceptable(tmp_path, monkeypatch):
+    """round=3 时：前两轮不达标触发改写，第三轮达标则停止，共改写 2 次。"""
+    from BookerMarkdownTool.anti_zhuque_models import DiagnosisReport, RiskItem
+    src = tmp_path / "doc.md"
+    src.write_text("AI味文本", encoding="utf8")
+    agent, args = _agent(tmp_path, str(src))
+    args.round = 3
+    orch = AntiZhuqueOrchestrator(args)
+    orch.agent = agent
+
+    reports = [
+        DiagnosisReport(score=40, risks=[RiskItem(name="a", value=0, threshold=0, risk_level="高")]),
+        DiagnosisReport(score=60, risks=[RiskItem(name="a", value=0, threshold=0, risk_level="中")]),
+        DiagnosisReport(score=90, risks=[RiskItem(name="a", value=0, threshold=0, risk_level="低")]),
+    ]
+    rewrite_calls = {"n": 0}
+
+    def fake_analyze(text, mode=None):
+        return reports[rewrite_calls["n"]]
+
+    def fake_rewrite(text, mode=None):
+        rewrite_calls["n"] += 1
+        return f"改写第{rewrite_calls['n']}轮"
+
+    monkeypatch.setattr(agent, "analyze", fake_analyze)
+    monkeypatch.setattr(agent, "rewrite", fake_rewrite)
+
+    orch.step_process_file(str(src))
+    # 2 次改写：第1轮(score40)不达标->改写；第2轮(score60)不达标->改写；第3轮(score90)达标停止
+    assert rewrite_calls["n"] == 2
+    out = tmp_path / "doc_anti.md"
+    assert out.read_text(encoding="utf8") == "改写第2轮"
+
+
+def test_multi_round_hits_max_round(tmp_path, monkeypatch):
+    """round=2 且始终不达标：改写 2 次后达到上限，输出最后一轮结果。"""
+    from BookerMarkdownTool.anti_zhuque_models import DiagnosisReport, RiskItem
+    src = tmp_path / "doc.md"
+    src.write_text("AI味文本", encoding="utf8")
+    agent, args = _agent(tmp_path, str(src))
+    args.round = 2
+    orch = AntiZhuqueOrchestrator(args)
+    orch.agent = agent
+
+    def fake_analyze(text, mode=None):
+        return DiagnosisReport(score=30, risks=[RiskItem(name="a", value=0, threshold=0, risk_level="高")])
+
+    def fake_rewrite(text, mode=None):
+        fake_rewrite.n += 1
+        return f"改写第{fake_rewrite.n}轮"
+    fake_rewrite.n = 0
+
+    monkeypatch.setattr(agent, "analyze", fake_analyze)
+    monkeypatch.setattr(agent, "rewrite", fake_rewrite)
+
+    orch.step_process_file(str(src))
+    assert fake_rewrite.n == 2
+    out = tmp_path / "doc_anti.md"
+    assert out.read_text(encoding="utf8") == "改写第2轮"
+
+
+def test_round_default_is_one(tmp_path, monkeypatch):
+    """默认 round=1：分析不达标则改写 1 次即结束（不再二次分析）。"""
+    from BookerMarkdownTool.anti_zhuque_models import DiagnosisReport, RiskItem
+    src = tmp_path / "doc.md"
+    src.write_text("AI味文本", encoding="utf8")
+    agent, args = _agent(tmp_path, str(src))
+    assert args.round == 1
+    orch = AntiZhuqueOrchestrator(args)
+    orch.agent = agent
+
+    def fake_analyze(text, mode=None):
+        return DiagnosisReport(score=30, risks=[RiskItem(name="a", value=0, threshold=0, risk_level="高")])
+
+    def fake_rewrite(text, mode=None):
+        return "改写结果"
+
+    monkeypatch.setattr(agent, "analyze", fake_analyze)
+    monkeypatch.setattr(agent, "rewrite", fake_rewrite)
+
+    orch.step_process_file(str(src))
+    out = tmp_path / "doc_anti.md"
+    assert out.read_text(encoding="utf8") == "改写结果"
