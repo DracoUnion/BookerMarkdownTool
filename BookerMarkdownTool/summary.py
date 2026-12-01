@@ -65,6 +65,10 @@ def summary_handle(args):
         idx = fnames.index('README.md')
         del fnames[idx]
         fnames.insert(0, 'README.md')
+    if './README.md' in fnames:
+        idx = fnames.index('./README.md')
+        del fnames[idx]
+        fnames.insert(0, './README.md')
     toc = []
     for f in fnames:
         fullf = path.join(dir, f)
