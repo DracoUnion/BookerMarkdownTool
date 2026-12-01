@@ -55,7 +55,7 @@ def summary_handle(args):
         f for f in os.listdir(dir) 
         if f.endswith('.md')
     ] if not args.recur else [
-        path.join(rt, f) 
+        path.join(rt, f).replace('\\', '/')
         for rt, _, fnames in os.walk(dir)
         for f in fnames
         if f.endswith('.md')
