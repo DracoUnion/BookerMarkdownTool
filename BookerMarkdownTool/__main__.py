@@ -12,7 +12,7 @@ from . import tomd, wx_html
 from . import clean_heading, erchuang, md2kg, md2skill, fmt_chunk
 from . import md2wiki, resplit, trans_chunk, derep
 from . import kb_index, kb_query
-from . import anti_zhuque
+from . import anti_zhuque, card
 
 
 def main():
@@ -71,6 +71,7 @@ def main():
     kb_index.reg_subparser(subparsers)
     kb_query.reg_subparser(subparsers)
     anti_zhuque.reg_subparser(subparsers)
+    card.reg_subparser(subparsers)
 
     args = parser.parse_args()
     args.func(args)
