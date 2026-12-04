@@ -142,6 +142,7 @@ def reg_subparser(subparsers):
     )
     p.add_argument("fname", help="md 文件，或包含 md 的目录")
     p.add_argument("-o", "--out", default='', help="输出目录（默认 {输入}_cards）")
+    p.add_argument("-th", "--threads", type=int, default=4, help="长素材分块并发生成的线程数")
     p.add_argument("-rc", "--recur", action='store_true', help="目录是否递归读取 md")
     p.add_argument("-x", "--excluding-re", default='', help="排除文件的正则")
     p.set_defaults(func=card_handle)

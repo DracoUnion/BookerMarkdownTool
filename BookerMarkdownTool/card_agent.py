@@ -275,21 +275,32 @@ class CardAgent:
             return self.call_llm_for_cards(material, target, stats)
 
         chunks = split_material(material, 25000)
+        threads = max(1, int(getattr(self.args, 'threads', 1) or 1))
+        from .openai import logger as oai_logger
+        from concurrent.futures import ThreadPoolExecutor
+
         book = None
         all_cards = []
         failed = 0
-        for i, ch in enumerate(chunks):
+
+        def gen_chunk(idx):
+            """并发生成单个分块，返回 (块序号, CardCollection)；失败时抛出。"""
+            ch = chunks[idx]
             cst = analyze_material(ch)
             t = min(40, max(20, cst['zh'] // 500))
-            try:
-                r = self.call_llm_for_cards(ch, t, cst)
-                if book is None and r.book and r.book.title:
-                    book = r.book
-                all_cards.extend(r.cards)
-            except Exception as e:
-                failed += 1
-                from .openai import logger as oai_logger
-                oai_logger.warning(f'[chunk {i + 1}/{len(chunks)}] {e}')
+            return idx, self.call_llm_for_cards(ch, t, cst)
+
+        with ThreadPoolExecutor(threads) as pool:
+            futs = [pool.submit(gen_chunk, i) for i in range(len(chunks))]
+            for i, f in enumerate(futs):
+                try:
+                    idx, r = f.result()
+                    if book is None and r.book and r.book.title:
+                        book = r.book
+                    all_cards.extend(r.cards)
+                except Exception as e:
+                    failed += 1
+                    oai_logger.warning(f'[chunk {i + 1}/{len(chunks)}] {e}')
         if not all_cards:
             raise RuntimeError(f'全部 {len(chunks)} 块生成失败（失败 {failed} 块）')
         deduped = dedupe_cards(all_cards)
