@@ -9,7 +9,7 @@ from pydantic import parse_obj_as
 from .util import ext_code_block, ext_cont_block, render_prompt
 from .openai import OpenAIClient
 from .md2wiki_pmt import *
-from .md2wiki_models import WikiPagePlan, WikiFixDecision
+from .md2wiki_models import WikiPagePlan, WikiPageOpEntry, WikiFixDecision
 
 
 logging.basicConfig(
@@ -65,6 +65,44 @@ class Md2WikiAgent:
             existing=existing,
             title=title, url=url, date=date,
             summary=summary, content=content,
+        )
+        return self.llm.ask_chatgpt_retry(
+            ques, self.model, self.args, parse_output=ext_cont_block,
+        )
+
+    def make_op(
+        self,
+        file: str, focus: str, existing: str,
+        title: str, source: str, url: str,
+        summary: str, content: str,
+    ) -> List[WikiPageOpEntry]:
+        """阶段 2A：读 源+目标页快照，就单个页面提出 page-aware 修改意见（JSON）。"""
+        ques = render_prompt(
+            WIKI_OP_PMT,
+            persona=WIKI_PERSONA.strip(),
+            file=file, focus=focus, existing=existing,
+            title=title, source=source, url=url,
+            summary=summary, content=content,
+        )
+        parse_output = lambda s: parse_obj_as(
+            List[WikiPageOpEntry],
+            json_repair.loads(ext_code_block(s)),
+        )
+        return self.llm.ask_chatgpt_retry(
+            ques, self.model, self.args, parse_output=parse_output,
+        )
+
+    def merge_page(
+        self,
+        file: str, focus: str, category: str,
+        existing: str, ops_text: str, categories: str,
+    ) -> str:
+        """阶段 2B：读 页快照 + 该页全部修改意见，让模型一次集成出修改后的完整页面。"""
+        ques = render_prompt(
+            WIKI_MERGE_PMT,
+            persona=WIKI_PERSONA.strip(),
+            file=file, focus=focus, category=category,
+            existing=existing, ops=ops_text, categories=categories,
         )
         return self.llm.ask_chatgpt_retry(
             ques, self.model, self.args, parse_output=ext_cont_block,
