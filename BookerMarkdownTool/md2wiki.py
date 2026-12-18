@@ -131,7 +131,7 @@ class Md2WikiOrchestrator:
         self.pages_dir.mkdir(parents=True, exist_ok=True)
         self.max_chars = args.max_chars
         self.limit = args.limit
-        self.workers = getattr(args, "workers", 4)
+        self.workers = getattr(args, "threads", 8)
 
     def _category_of(self, meta: dict) -> str:
         cat = meta.get("category", "")
@@ -712,7 +712,7 @@ def reg_subparser(subparsers):
     )
     parser.add_argument("-i", "--input-dir", help="要添加的 MD 文件或者目录")
     parser.add_argument(
-        "-w", "--workers", type=int, default=4,
+        "-th", "--threads", type=int, default=8,
         help="批次并发数（阶段 1/2A/2B 的并行度，默认 4）",
     )
     parser.add_argument(
