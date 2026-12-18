@@ -913,82 +913,117 @@ flowchart LR
 
 ### 11.4 落地方案：跨篇并行 + 两阶段页面合并（③ 的具体设计）
 
-11.2 的 ③ 只说了"必须按目标页分组、同页串行"，但没给比"串行 N 次"更省的写法。这里给一套**批次模式**（一次 `run()` 处理确定的 `pending`）的落地设计，核心一句话：**把"读懂原文"和"改写页面"拆开**——每篇源各自消化成一小段 delta（修改意见），页面级合并只吃 delta、不碰原文。它顺手解决了"一次全塞 N 篇原文会撑爆 `--max-chars`"的硬边界。
+11.2 的 ③ 只说了"按目标页分组、同页串行"，这里给一套**批次模式**（一次 `run()` 处理确定的 `pending`）的落地设计。核心一句话：**把"读懂原文"和"改写页面"彻底拆开**——每个「源 × 目标页」各抽出一条**修改意见（Op）**，改页面只吃"修改意见 + 现有页面"，从头到尾**不再碰源全文**。它顺手解决了"一次全塞 N 篇原文会撑爆 `--max-chars`"的硬边界。
 
-**为什么拆两阶段。** 同一页被 K 篇命中时，三种写法对比：
+**核心不变量（务必守住）**：源全文**只在阶段 A 被消费一次**；阶段 B 的输入规模 = `O(现有页 + Σ|Op|)`，**与 K 篇源全文之和无关**——这才是它不爆上下文的根子。
 
-| 写法 | LLM 调用 | 每次输入 | 每次输出 | 特点 |
-| --- | --- | --- | --- | --- |
-| 现状（逐篇串行） | K 次 | K×(旧页+源文) | K×整页 | 每篇都把旧页全文重吐一遍 |
-| 一次全塞 | 1 次 | 旧页 + K×源文 | 1 整页 | 字最省，但单 prompt 爆上下文、不可并行 |
-| **两阶段（本方案）** | K+1 次 | K×(旧页+源文) + 旧页+K×Δ | K×Δ + 1 整页 | K 个阶段①互不依赖**可并行**；输出从 K 整页降到 1 整页+K 小 Δ |
+中间产物先定名，后面子步骤好指代：
 
-所以它的真实收益是**墙钟时间**（K 个 delta 并行 + 少吐 K−1 次整页），不是绝对 token 数；别期待它比"一次全塞"更省字，它省的是**并发度和风险**。
+- `Plan_s`：源 s 的规划 = `List[PagePlan]`，每项 `{file, action, focus, category, tags}`
+- `Op`：一条**修改意见**——某篇源对某个目标页的贡献（`{add[], edit[]}`，短文本，**不含章节/行号定位**）
+- `G`：按页分组 = `Dict[page → [(srcId, Op), ...]]`，组内按源日期固定排序
 
-**四个必须补的边界。**
+**三个阶段 + 收口，每段内部全并行，段与段纵向依赖。**
 
-1. **K=1 退回现有单调用。** 两阶段 = 2 次调用 > 现状 1 次；批次里"某页只被一篇命中"是常态（K=1），这时两阶段严格更贵。所以分组后：**K=1 走原 `existing+源文→整页`，K≥2 才走两阶段。**
-2. **delta 指令粒度定死，否则阶段②会编。** `add` 必须**携带要加入的正文**（阶段②看不到原文，只给指针会逼它脑补，"忠实原文"就失守）；`delete`/`modify` 用**稳定锚点**（章节标题、要改写的原文引用），不用行号。代码侧照"严格出"验证：锚点在阶段②输入里找不到 → 跳过该条 + 记日志，不硬套。
-3. **delta 并进 plan（白捡优化）。** plan 本就"读一篇源→决定对各页做什么"，与阶段①同质、都并行、都纯读——把 delta 直接并入 plan 的 JSON（`WikiPagePlan` 加 `ops` 字段），**不新增 K 个独立调用**；阶段②仍是每页一次。代价：要产出"往哪加/删哪段"的 ops，得把该页的 `existing` 也喂给 plan（只对 K≥2 的页喂，K=1 走原路不喂），prompt 略长但仍是每篇一次调用。
-4. **忠实性链条变长，只在批次模式用。** 现状"原文→模型→整页"一跳；两阶段"原文→模型A→delta→模型B→整页"两跳，delta 是有损压缩。批量沉淀能接受；**单篇流式路径 K 恒为 1、无分组收益，别动它。**
+**阶段 1｜规划**（per 源，全并行；读 `index.md`、不读 `pages/` 正文；每源 1 次 LLM）——决定要动哪些页：
 
-**delta 模型**（JSON + 三反引号 + Pydantic，按项目惯例）：
+| 子步骤 | 性质 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| 1.1 拆源 | code | `src` 文件 | `meta` + 摘要 + 正文 |
+| 1.2 读目录 | code | `index.md` + 分类列表 | 现有页一行清单（`- [[stem]] 标签 — 描述`） |
+| 1.3 规划 LLM | LLM | 源(标题/来源/链接/摘要/**正文截断**) + `index.md` + 分类 | `Plan_s = List[PagePlan]` |
+| 1.4 解析过滤 | code | 1.3 原始输出 | 合法化 `Plan_s`（`file` 须 `.md` 无 `/`、`category` 合法，越界丢弃） |
+
+全程没读任何 `pages/*.md` 正文（1.2 只读 `index.md` 目录行）→ 可全并行、无竞争。
+
+**阶段 A｜生成修改意见**（per「源 × 目标页」，全并行；读源、**不读目标页正文**；每对 1 次 LLM）——把"这篇源给这个页带来什么"抽成一条短 Op：
+
+| 子步骤 | 性质 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| A.0 摊平 | code | 各 `Plan_s` | `(src, PagePlan)` 对 |
+| A.1 抽意见 LLM | LLM | 源(标题/摘要/**正文截断**) + 目标页名 + `focus` | `Op = {add[], edit[]}` |
+
+Op **从源本身抽出**、不读目标页正文 → 可全并行、无竞争。"落到哪一节"这类**定位**留到阶段 B（B 才读现有页）。`add` 为主、`edit`（更正已有说法）为少数。
+
+**阶段 B｜合并生成页面**（per 页，全并行；读现有页 + 该页全部 Op；每页 1 次 LLM + 代码后处理）——现有页 + 该页名下所有修改意见 → 修改后整页：
+
+| 子步骤 | 性质 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| B.1 按页分组 | code | 全部 `Op` | `G[page] = [(srcId, Op), ...]`（组内按源日期排序） |
+| B.2 读现有页 | code | `pages/<page>.md` | 现有整页；无则 `"(新页面,尚无内容)"` |
+| B.3 合并 LLM | LLM | 现有页 + `G[page]` 全部 Op(有序) + 页信息(file/focus/category) | **修改后整页**（含 frontmatter，`[content]...[/content]`） |
+| B.4 后处理落盘 | code | B.3 整页 | `pages/<page>.md` |
+
+**B.4 后处理（确定性）**：剥围栏/标题编号 → frontmatter 兜底（`description`/`category`/`tags`）→ **一次性登记该页全部 `## 来源`**（来自 `G[page]` 的所有 `srcId`）→ 强制 `updated` → 整文件覆盖。同页 K 源 = K 条 Op + 1 次合并调用。
+
+**收口 F｜finalize**（code-only，确定性）：
+
+| 子步骤 | 性质 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| F.1 标记源已编译 | code | 各 `src` meta | `meta["compiled"]=true` + `pages` 清单（断点续传地基） |
+| F.2 重建索引 | code | 全部 `pages/` frontmatter | `index.md` + `index/<cat>.md`（**一次**） |
+| F.3 批量日志 | code | 全部 ingest 行 | `log.md`（一次写完，避免共享 append 竞争） |
+
+**Op 模型**（JSON + 三反引号 + Pydantic，内容型、不含定位）：
 
 ```python
 class WikiPageOp(BaseModel):
-    """对单个页面位置的一条修改指令。"""
-    op:      str = Field(..., description='修改类型：add 追加 / delete 删除 / modify 改写')
-    where:   str = Field('', description='add 的目标位置（章节标题等稳定锚点）；delete/modify 可留空')
-    anchor:  str = Field('', description='delete/modify 的稳定锚点：要删/改段落的章节标题或原文引用，不用行号')
-    content: str = Field('', description='add/modify 时要写入的正文，须忠实原文、不得虚构')
-
-# WikiPagePlan 增加一个字段（K>=2 合并时喂给阶段②）：
-#   ops: List[WikiPageOp] = Field([], description='该页的增量修改意见')
+    """一篇源对某个目标页的贡献（从源本身抽出，不依赖目标页正文）。"""
+    add:  List[str] = Field([], description='该源为这个页新增的观点/内容，逐条')
+    edit: List[str] = Field([], description='该源对页中现有内容的更正/改写（少见）')
 ```
 
-**分流伪代码**（批次模式 `run_batch`）：
+**分流伪代码**（批次模式 `run_batch`，无 K 分支、统一形态）：
 
 ```python
 def run_batch(self):
-    # 1. plan（含 ops）全并行 —— 纯读 index，无竞争
+    # 阶段 1：规划（per 源，全并行；读 index，不读 pages 正文）
     plans = self._parallel(
         lambda src: self.step_plan_pages(*self._load(src)),
         pending,
     )
+    pairs = [(src, item) for src, plan in zip(pending, plans) for item in plan]
 
-    # 2. 按目标页分组：file -> [(src, item), ...]
+    # 阶段 A：生成修改意见（per (源,页)，全并行；读源，不读目标页）
+    ops = self._parallel(
+        lambda p: self.agent.make_op(*p),       # Op = {add[], edit[]}
+        pairs,
+    )
+
+    # 阶段 B：合并生成页面（per 页，全并行；读现有页 + 该页全部 Op）
     groups: Dict[str, list] = defaultdict(list)
-    for src, plan in zip(pending, plans):
-        for item in plan:
-            groups[item.file].append((src, item))
-
-    # 3. 每组产出整页，跨组并行
-    def build(file, members):
-        existing = self._read_page(file)
-        if len(members) == 1:                       # K=1：现有单调用
-            src, item = members[0]
-            return self.agent.write_page(existing=existing, **item.write_args(src))
-        members.sort(key=lambda m: m[0].date)        # 固定排序 -> 可重放
-        ops = [op for _, it in members for op in it.ops]
-        return self.agent.merge_page(file, existing, ops)   # K>=2：1 次整页写回
-
-    for file, page in self._parallel(build, groups.items()):
-        self._finalize_page(file, page, groups[file])
+    for (src, item), op in zip(pairs, ops):
+        groups[item.file].append((src, item, op))
+    for file, members in groups.items():
+        members.sort(key=lambda t: t[0].date)             # 固定排序 -> 可重放
+        page = self.agent.merge_page(
+            file, self._read_page(file),
+            [op for _, _, op in members])
+        self._finalize_page(file, page, members)
         #   frontmatter 兜底 + 一次性登记 K 篇 ## 来源 + 强制 updated
 
-    # 4. 重建一次 index（确定性，永不漂移）
+    # 收口 F：标记源已编译 + 重建一次 index + 批量日志
+    for src, plan in zip(pending, plans):
+        self.step_finalize_source(src, plan)   # 标记 compiled，touched = 该源规划的页集合
     self.step_rebuild_index()
 ```
 
-`agent.merge_page` 是新增的 agent 方法：渲染一个"合并"提示词（`existing + K×ops`）→ `ext_cont_block` → 整页，与 `write_page` 同构。
+`agent.make_op` / `agent.merge_page` 都是新增 agent 方法：`make_op` 渲染"抽意见"提示词 → `ext_code_block` → `WikiPageOp`；`merge_page` 渲染"合并"提示词（`现有页 + Op 列表`）→ `ext_cont_block` → 整页，与 `write_page` 同构。
 
 **确定性 & 边界。**
 
-- **可重放**：喂给合并的 K 篇源**固定排序**（按源日期/文件名），输入是确定集合，给定温度输出即可复现——守住"永不漂移"。
-- **代码兜底**：`category`/`tags`/`description` 仍由代码确定性兜底；`## 来源` 段由代码**一次性登记 K 篇**（不再逐篇幂等追加）；`updated` 强制覆盖。
+- **可重放**：喂给合并的 K 篇源**固定排序**（按源日期/文件名），输入是确定集合，给定温度即可复现——守住"永不漂移"。
+- **代码兜底**：`category`/`tags`/`description` 由代码兜底；`## 来源` 一次性登记 K 篇；`updated` 强制覆盖。
 - **K 设上限**：几到十几篇；某页命中超过上限就**分块合并**（先并入临时页再并入真页，或拆多轮）。
-- **锚点失效兜底**：`ops` 里某条锚点在 `existing` 找不到 → 跳过并记 warning，不阻断整页。
+- **edit 边界**：`add` 从源即可抽、便宜；`edit`（更正已有说法）得对着现有页才说得清改哪，Stage A 不读页——主体走 add 的便宜路径，`edit` 类在 B.3 合并调用里一并核对（B 手里有现有页），对不上的记 warning 跳过。
+- **K=1 多一跳（如实标注）**：统一后 K=1 的页 = 1 条 Op + 1 次合并 = **2 次** LLM，比现状 1 次 `write_page` 多一跳。这是"形状统一、Stage B 不碰源全文"的必然代价；若要压掉，得给 K=1 保留"existing+源文→整页"回退分支——但那就分叉了，按本方案定"统一"就接受这多一跳。
 
-> 一句话：**跨篇并行的落地版 = "plan(+delta) 全并行 → 按目标页分组 → K=1 走原路、K≥2 一次合并写回 → 重建一次 index"。** 它把"同页写竞争"和"N 篇原文塞一个 prompt"两个坑都填了，代价只是忠实性链条多一跳、且仅限批次模式；单篇流式路径保持原样。
+**LLM 调用数 & 并行度。**
 
-（本节基于当前 `md2wiki.py` / `openai.py` 的实现；截至记录时**尚未落地**。11.1–11.3 是可行性评估，11.4 是跨篇并行的落地设计——若要实施，按 11.3 的表分档推进，跨篇并行照 11.4 的分流伪代码走，单篇流式路径保持原样。）
+- 阶段 1：`N` 次（`N` = 源数）；阶段 A：`Σ(每源页数)` 次，`≤ 3N`；阶段 B：`P` 次（`P` = 不同目标页数）。
+- 三段**纵向依赖**（A 依赖 1；B 依赖 A），**横向同段无依赖** → 段内全并行。
+- **对比现状**：同页 K 源命中，现状 = K 次"existing+源文→整页"且**必须串行**（同页竞争）；新设计 = K 条**并行** Op + 1 次合并 → 省 `(K−1)` 次整页输出、解除同页串行。
+
+> 一句话：**跨篇并行的落地版 = "规划(全并) → 抽修改意见(全并) → 按页合并写回(全并) → 收口重建一次 index"，中间产物是内容型 Op，Stage B 只吃『修改意见 + 现有页面』、不碰源全文。** 它同时填掉"同页写竞争"和"N 篇原文塞一个 prompt"两个坑，代价是 K=1 多一跳、且仅限批次模式；单篇流式路径（K 恒为 1）保持原样。
+
+（本节基于当前 `md2wiki.py` / `openai.py` 的实现；截至记录时**尚未落地**。11.1–11.3 是可行性评估，11.4 是跨篇并行的落地设计——若要实施，按 11.3 的表分档推进，跨篇并行照 11.4 的三阶段走，单篇流式路径保持原样。）
