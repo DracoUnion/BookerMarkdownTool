@@ -28,7 +28,7 @@ class Md2WikiAgent:
         self.model = args.model
         self.llm = OpenAIClient.from_args(self.args)
         # 缓存目录：wiki 目录下的 asset 子目录（硬编码，不随 CLI 变动）
-        self.asset_dir = Path(getattr(args, "wiki_dir", ".")) / "asset"
+        self.asset_dir = Path(getattr(args, "wiki_dir", ".")) / "data"
         self.asset_dir.mkdir(parents=True, exist_ok=True)
 
     def plan_pages(
