@@ -129,3 +129,6 @@ dmypy.json
 .pyre/
 
 .kb-index/
+
+# Wiki 批次 LLM 缓存（运行时生成，不纳入版本控制）
+asset/

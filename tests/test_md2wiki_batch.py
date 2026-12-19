@@ -168,3 +168,58 @@ def test_single_source_k1(tmp_path):
     assert counts["op"] == 1
     assert counts["merge"] == 1
     assert (wiki / "pages" / "topic.md").is_file()
+
+
+def test_cache_hit_skips_llm(tmp_path):
+    """阶段 1/2A 的缓存落入 wiki/asset，命中时不再调 LLM。"""
+    wiki = tmp_path / "wiki"
+    asset_dir = wiki / "asset"
+
+    calls = {"plan": 0, "op": 0}
+
+    class FakeLLM:
+        def ask_chatgpt_retry(self, ques, model, args, parse_output=None):
+            if "规划" in ques or "创建或更新" in ques:
+                calls["plan"] += 1
+                return [{"file": "topic.md", "action": "create", "focus": "主题",
+                         "category": "llm-systems", "tags": ["x"]}]
+            calls["op"] += 1
+            return [{"action": "add", "text": "新增观点Y", "where": "## 概览", "quote": "源引文Z"}]
+
+    from BookerMarkdownTool.md2wiki_agent import Md2WikiAgent
+    agent = Md2WikiAgent(make_args(tmp_path, wiki_dir=str(wiki)))
+    agent.llm.ask_chatgpt_retry = FakeLLM().ask_chatgpt_retry
+
+    # 阶段 1：plan_pages 写缓存
+    plans = agent.plan_pages(
+        index="(空)", categories="a,b",
+        title="文章A", source="src-a", url="http://x",
+        summary="摘要", content="正文",
+    )
+    assert calls["plan"] == 1, calls
+    assert any(f.name.startswith("plan_") for f in asset_dir.glob("*.yaml")), asset_dir
+
+    # 再次调用相同输入：走缓存，不再调 LLM
+    agent.plan_pages(
+        index="(空)", categories="a,b",
+        title="文章A", source="src-a", url="http://x",
+        summary="摘要", content="正文",
+    )
+    assert calls["plan"] == 1, f"plan 应走缓存: {calls}"
+
+    # 阶段 2A：make_op 写缓存
+    ops = agent.make_op(
+        file="topic.md", focus="主题", existing="(新页面,尚无内容)",
+        title="文章A", source="src-a", url="http://x",
+        summary="摘要", content="正文",
+    )
+    assert calls["op"] == 1, calls
+    assert any(f.name.startswith("op_") for f in asset_dir.glob("*.yaml")), asset_dir
+
+    # 再次调用：走缓存
+    agent.make_op(
+        file="topic.md", focus="主题", existing="(新页面,尚无内容)",
+        title="文章A", source="src-a", url="http://x",
+        summary="摘要", content="正文",
+    )
+    assert calls["op"] == 1, f"op 应走缓存: {calls}"

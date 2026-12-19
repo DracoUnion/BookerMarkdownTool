@@ -28,6 +28,7 @@ import yaml
 from .openai import logger as oai_logger
 from .md2wiki_agent import Md2WikiAgent
 from .md2wiki_models import WikiPagePlan
+from .util import ext_code_block, ext_cont_block, render_prompt
 
 import logging
 logging.basicConfig(
@@ -464,10 +465,11 @@ class Md2WikiOrchestrator:
     # 不变量：源全文只在 2A 消费一次；页快照 2A/2B 都只读同一份（批次起始）。
 
     def _load(self, src: Path):
-        """拆源为 (src, meta, body, summary, content)。"""
-        meta, body = _parse_front(src.read_text(encoding='utf8'))
+        """拆源为 (src, meta, body, summary, content, raw)。"""
+        raw = src.read_text(encoding='utf8')
+        meta, body = _parse_front(raw)
         summary, content = _split_source_body(body)
-        return (src, meta, body, summary, content)
+        return (src, meta, body, summary, content, raw)
 
     def _parallel(self, fn, items):
         """对 items 并行执行 fn；workers<=1 时退化为串行。保持输入顺序。"""
@@ -484,7 +486,7 @@ class Md2WikiOrchestrator:
                 snap[p.name] = p.read_text(encoding='utf8')
         return snap
 
-    def _stage_plan(self, loaded_list: List[Tuple]) -> Dict[Path, List[WikiPagePlan]]:
+    def _stage_plan(self, loaded_list: List[Tuple], index_text: str) -> Dict[Path, List[WikiPagePlan]]:
         """阶段 1：并行规划每个源要动哪些页。规划失败 → 该源记 None（下次重试）。"""
         def one(ld):
             src = ld[0]
@@ -519,7 +521,7 @@ class Md2WikiOrchestrator:
     def _stage_ops(self, pairs, snapshot: Dict[str, str]):
         """阶段 2A：并行为每个 (源,页) 对抽修改意见 Op。失败 → 该对记 None。"""
         def one(pair):
-            (src, meta, body, summary, content), item = pair
+            (src, meta, body, summary, content, raw), item = pair
             existing = snapshot.get(item.file, "(新页面,尚无内容)")
             try:
                 return self.agent.make_op(
@@ -637,7 +639,7 @@ class Md2WikiOrchestrator:
         content_pages: Dict[Path, set], merged: set,
     ) -> None:
         """收口：仅当 规划成功 且 该源全部有内容的目标页都合并成功，才标记 compiled。"""
-        for src, meta, body, summary, content in loaded_list:
+        for src, meta, body, summary, content, _raw in loaded_list:
             if plan_map.get(src) is None:
                 continue                          # 规划失败 → 保持待编译
             needed = content_pages.get(src, set())
@@ -659,12 +661,16 @@ class Md2WikiOrchestrator:
                 self.step_fix_wikilinks()
             return 0
 
-        # 阶段 0：批次起始页快照（2A/2B 共享，只读）
+        # 阶段 0：批次起始页快照 + 当前索引（2A/2B 只读快照；1 只读 index）
         snapshot = self._take_snapshot()
+        index_text = (
+            (self.wiki_dir / "index.md").read_text(encoding='utf8')
+            if (self.wiki_dir / "index.md").exists() else "(空)"
+        )
 
         # 阶段 1：规划（per 源，全并行；读 index，不读 pages 正文）
         loaded = [self._load(src) for src in pending]
-        plan_map = self._stage_plan(loaded)
+        plan_map = self._stage_plan(loaded, index_text)
 
         # 阶段 2A：抽 Op（per 源×页，全并行；读 源+页快照）
         pairs = self._make_pairs(loaded, plan_map)
