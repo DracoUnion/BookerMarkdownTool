@@ -4,6 +4,7 @@
 import argparse
 import os
 import sys
+import logging
 
 from . import __version__
 from . import account, align, build, comment, cp_img, dl_img, ext_pre
@@ -14,6 +15,31 @@ from . import md2wiki, resplit, trans_chunk, derep
 from . import kb_index, kb_query
 from . import anti_zhuque, card
 from . import ext_qa
+
+
+
+
+def setup_debug_logging(args):
+    """若 args.debug (--debug/-D) 开启，把所有 BookerMarkdownTool 子模块的 logger 调至 DEBUG 级别，
+    并在根日志器上挂一个 stderr 处理器，以便调试输出可见。"""
+    if not getattr(args, "debug", False):
+        return
+
+    import logging
+
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setLevel(logging.DEBUG)
+        handler.setFormatter(logging.Formatter("%(name)s:%(levelname)s: %(message)s"))
+        root.addHandler(handler)
+
+    prefix = "BookerMarkdownTool."
+    for name, logger in logging.Logger.manager.loggerDict.items():
+        if isinstance(logger, logging.Logger) and name.startswith(prefix):
+            logger.setLevel(logging.DEBUG)
+    logging.getLogger("BookerMarkdownTool").setLevel(logging.DEBUG)
 
 
 def main():
