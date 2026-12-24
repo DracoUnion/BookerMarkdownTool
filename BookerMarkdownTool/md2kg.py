@@ -56,7 +56,7 @@ class KnowledgeGraphOrchestrator:
             return None
 
         self.llm.call_llm_with_toolcall_retry(
-            OVERALL_PMT, self.args.model,
+            OVERALL_PMT, self.args.oai_model,
             self.tools.get_tool_defs(),
             self.tools.get_tool_dict(),
             tool_finish_name='tool_finish',

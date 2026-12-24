@@ -273,7 +273,7 @@ class Md2SkillOrchestrator:
 
     def __init__(self, args):
         self.args = args
-        self.agent = Md2SkillAgent(args.model, args)
+        self.agent = Md2SkillAgent(args.oai_model, args)
         self.lock = Lock()
 
     def _load_yaml(self, fname) -> Any:

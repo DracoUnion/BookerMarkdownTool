@@ -168,12 +168,12 @@ def tr_fmt_group_multi(text, res, idx, args):
     llm = OpenAIClient.from_args(args)
     for i in range(args.round):
         ques = render_prompt(CRTC_PMT, text=text)
-        crtc = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block).strip()
+        crtc = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block).strip()
         if '[TEXT_PERFECT/]' in crtc:
             res[idx] = text
             break
         ques = render_prompt(FIX_PMT, text=text, crtc=crtc)
-        text = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block).strip()
+        text = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block).strip()
         res[idx] = text
 
 def tr_fmt_group(text, res, idx, args):
@@ -183,7 +183,7 @@ def tr_fmt_group(text, res, idx, args):
     ans = read_text(cache_fname)
     if not ans:
         ques = render_prompt(FMT_PMT, text=text)
-        ans = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block)
+        ans = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block)
         write_text(cache_fname, ans)
     res[idx] = ans
 

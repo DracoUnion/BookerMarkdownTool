@@ -262,7 +262,7 @@ class AntiZhuqueAgent:
     """封装 AI 特征分析（确定性）与降 AI 率改写（大模型调用）。"""
 
     def __init__(self, args):
-        self.model = args.model
+        self.model = args.oai_model
         self.args = args
         self.mode = getattr(args, 'mode', 'article')
         self.pj_dir = (

@@ -20,15 +20,15 @@ logger = logging.getLogger(__name__)
 def tr_trans_group(text, res, idx, args):
     llm = OpenAIClient.from_args(args)
     ques = render_prompt(TRANS_PMT, en=text)
-    trans = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block).strip()
+    trans = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block).strip()
     for i in range(args.round):
         ques = render_prompt(TRANS_CHK_PMT, en=text, zh=trans)
-        chks = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block).strip()
+        chks = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block).strip()
         if '[PERFECT/]' in chks:
             res[idx] = trans
             break
         ques = render_prompt(TRANS_FIX_PMT, en=text, zh=trans, checks=chks)
-        trans = llm.ask_chatgpt_retry(ques, args.model, args, ext_cont_block).strip()
+        trans = llm.ask_chatgpt_retry(ques, args.oai_model, args, ext_cont_block).strip()
         res[idx] = trans
 
 def trans_chunk_handle(args):

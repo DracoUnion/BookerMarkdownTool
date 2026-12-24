@@ -26,7 +26,7 @@ def erchuang_single(args):
         text=cont,
         extra=args.extra_command,
     )
-    ans = llm.ask_chatgpt_retry(ques, args.model, args)
+    ans = llm.ask_chatgpt_retry(ques, args.oai_model, args)
     ans = ans.replace('[content]', '') \
         .replace('[/content]', '')
     open(ofname, 'w', encoding='utf8').write(ans)

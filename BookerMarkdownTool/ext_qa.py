@@ -152,7 +152,7 @@ class ExtQaOrchestrator:
         用单个 md5 收敛全部键位，避免 Windows 单目录名 >255 字符限制。
         """
         raw = '|'.join([
-            source_md5, self.args.model, EXT_QA_PROMPT_VERSION,
+            source_md5, self.args.oai_model, EXT_QA_PROMPT_VERSION,
             str(self.args.chunk_size), str(self.args.overlap),
             str(self.args.max_units_per_chunk), str(self.args.max_questions),
             str(self.max_candidates),
@@ -420,7 +420,7 @@ class ExtQaOrchestrator:
         source_md5 = md5(md)
         result = QAFileResult(
             source_file=display, source_md5=source_md5,
-            model=self.args.model,
+            model=self.args.oai_model,
             created_at=datetime.now().isoformat(timespec='seconds'),
             prompt_version=EXT_QA_PROMPT_VERSION,
         )

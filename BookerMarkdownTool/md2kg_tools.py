@@ -28,7 +28,7 @@ class Md2KgTools(ToolsMixin):
         super(ToolsMixin, self).__init__()
         self.llm = OpenAIClient.from_args(args)
         self.args = args
-        self.model = args.model
+        self.model = args.oai_model
         self.temperature = getattr(args, 'temp', 0.0)
         self.max_tokens = getattr(args, 'max_tokens', 2000)
         self.retry = getattr(args, 'retry', 3)

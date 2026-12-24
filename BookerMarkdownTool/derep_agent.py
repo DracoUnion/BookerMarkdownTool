@@ -25,7 +25,7 @@ class DerepAgent:
     """封装所有 LLM 调用（生成文案、修复文案），以及确定性的重复度检测。"""
 
     def __init__(self, args):
-        self.model = args.model
+        self.model = args.oai_model
         self.args = args
         self.pj_dir = (
             path.dirname(args.fname)

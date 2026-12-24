@@ -33,7 +33,7 @@ class ExtQaAgent:
 
     def __init__(self, args):
         self.args = args
-        self.model = args.model
+        self.model = args.oai_model
         self.llm = OpenAIClient.from_args(self.args)
 
     # ── 解析回调 ────────────────────────────────────────

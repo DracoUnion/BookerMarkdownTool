@@ -25,7 +25,7 @@ class Md2WikiAgent:
 
     def __init__(self, args):
         self.args = args
-        self.model = args.model
+        self.model = args.oai_model
         self.llm = OpenAIClient.from_args(self.args)
         # 缓存目录：wiki 目录下的 asset 子目录（硬编码，不随 CLI 变动）
         self.asset_dir = Path(getattr(args, "wiki_dir", ".")) / "data"

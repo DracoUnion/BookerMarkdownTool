@@ -141,7 +141,7 @@ class KbQueryOrchestrator:
         prompt = util.render_prompt(KB_ANSWER_PMT, query=query, context=context)
         llm = OpenAIClient.from_args(args)
         return llm.call_llm_retry(
-            prompt, args.model,
+            prompt, args.oai_model,
             retry=getattr(args, "retry", 10),
             temp=getattr(args, "temp", 1),
             top_p=getattr(args, "top_p", None),
